@@ -55,6 +55,9 @@ aufgegeben gelten je Buendel, fertig ist es, wenn alle seine Zeilen fertig sind;
 ueberspringt die Wiederholung (--resume, SCHON FERTIG).
 Nur ein Daemon fuer alle Laeufe (die Schlange ist gemeinsam): python refill.py --run gpb_alle,xgb_alle --wellen 1
 --limit 8000 --daemon (gpb_alle kommt vor xgb_alle). cat_alle nicht abschicken (26.11.2026: CatBoost entfaellt).
+Buendel-Laeufe (29.11.2026): nach OUT_OF_MEMORY doppelter Speicher (1.5 -> 3 -> 6 -> 12 -> 24 -> 32 GB) statt der
+naechsten Stufe; Startplan aus jobs_paper/<lauf>/speicher_gemessen.tsv (buendel_bericht.py --messung, nur anheben);
+eigene Versuchsgrenze mit --max_versuche_lauf xgb_alle=14 (gpb_alle behaelt --max_versuche).
 
 Aufruf (Euler, ~/HPOTreeBoosting, .venv aktiv):
     python refill.py --run beide                 # einmal nachfuellen (taeglich 1-2x von Hand)
@@ -115,16 +118,19 @@ DAEMON_PARTITION, DAEMON_TIME = "normal.4h", "4:00:00"
 DAEMON_MARGIN_S = 20 * 60          # so lange vor dem Zeitlimit endet der Daemon (refill_daemon.sbatch)
 
 
-def candidates(runs, max_tries, queued=None):
+def candidates(runs, max_tries, queued=None, max_tries_run=None):
     """Alle Jobs der Laeufe mit Einordnung; bricht ab, wenn es Abgaben gibt, sacct aber fehlt. queued: Aufgaben in
-    squeue (wp.queued_tasks), None = unbekannt (dann zaehlt eine sacct unbekannte Abgabe als in der Schlange)."""
+    squeue (wp.queued_tasks), None = unbekannt (dann zaehlt eine sacct unbekannte Abgabe als in der Schlange).
+    max_tries_run: {lauf: Versuche} (--max_versuche_lauf), sonst max_tries. Buendel-Laeufe (buendel.tsv, xgb_alle)
+    verdoppeln nach OUT_OF_MEMORY den Speicher (wp.escalate double_oom)."""
     frames = []
     for number, run in enumerate(runs):
         jobs = wp.load_jobs(run)
         tries, available = wp.attempts(run)
         if tries and not available:
             raise SystemExit(f"{run}: sacct nicht verfuegbar, abgeschickte Jobs nicht pruefbar -> Abbruch")
-        jobs = wp.classify(jobs, tries, max_tries, queued)
+        jobs = wp.classify(jobs, tries, (max_tries_run or {}).get(run, max_tries), queued,
+                           double_oom="zeilen" in jobs)
         frames.append(jobs.assign(lauf=run, lauf_nr=number))
     return pd.concat(frames, ignore_index=True)
 
@@ -240,7 +246,7 @@ def parse_waves(text):
     return sorted(waves)
 
 
-def refill(runs, limit, reserve, max_tries, dry, account=wp.ACCOUNT, waves=None):
+def refill(runs, limit, reserve, max_tries, dry, account=wp.ACCOUNT, waves=None, max_tries_run=None):
     if not disk_ok(dry):
         return QUOTA_FULL
     q = wp.queue()                       # vor sacct: ein Job, der dazwischen endet, gilt nicht als verschwunden
@@ -255,7 +261,7 @@ def refill(runs, limit, reserve, max_tries, dry, account=wp.ACCOUNT, waves=None)
         print(f"Unbekannte hpo-Jobs in der Schlange (nicht in submitted.tsv): {unknown[:10]} -> Abbruch, sonst "
               "koennten Jobs doppelt laufen. Pruefen mit: squeue --me")
         return 1
-    jobs = candidates(runs, max_tries, None if no_squeue else wp.queued_tasks(q))
+    jobs = candidates(runs, max_tries, None if no_squeue else wp.queued_tasks(q), max_tries_run)
     if waves:                            # --wellen: andere Wellen weder abschicken noch mitzaehlen
         jobs = jobs[jobs["welle"].isin(waves)]
         print(f"Nur Welle {', '.join(map(str, waves))}: {len(jobs)} Jobs")
@@ -319,6 +325,8 @@ def daemon_command(args):
               "--max_versuche", str(args.max_versuche), "--account", args.account]
     if args.wellen:
         passed += ["--wellen", ",".join(map(str, args.wellen))]
+    if args.max_versuche_lauf:
+        passed += ["--max_versuche_lauf", ",".join(f"{r}={n}" for r, n in args.max_versuche_lauf.items())]
     env = (f"ALL,DAEMON_PARTITION={args.daemon_partition},DAEMON_TIME={args.daemon_zeit},DAEMON_SECONDS={seconds},"
            f"DAEMON_ACCOUNT={args.account}")
     return ["sbatch", "--parsable", f"--account={args.account}", f"--partition={args.daemon_partition}",
@@ -380,6 +388,17 @@ def queue_limit(text):
     return value
 
 
+def parse_tries(text):
+    """--max_versuche_lauf: 'xgb_alle=14' oder 'xgb_alle=14,gpb_alle=6' -> {lauf: Versuche}."""
+    out = {}
+    for part in str(text).split(","):
+        run, _, n = part.strip().partition("=")
+        if run not in KNOWN_RUNS or not n.isdigit() or int(n) < 1:
+            raise argparse.ArgumentTypeError(f"{part!r}: erwartet LAUF=N, z. B. xgb_alle=14")
+        out[run] = int(n)
+    return out
+
+
 def parse_runs(text):
     """--run: ein Lauf, 'beide', 'alle' oder eine Liste mit Komma (z. B. 'alle,gpb') -> Laeufe ohne Doppelte."""
     runs = []
@@ -404,6 +423,9 @@ def main(argv=None):
                         help=f"Slurm-Account fuer alle sbatch-Aufrufe (Standard {wp.ACCOUNT})")
     parser.add_argument("--reserve", type=int, default=100, help="Plaetze je Partition in der ersten offenen Welle")
     parser.add_argument("--max_versuche", type=int, default=3, help="Wiederholungen je Job bis 'aufgegeben'")
+    parser.add_argument("--max_versuche_lauf", type=parse_tries, default=None,
+                        help="eigene Grenze fuer einzelne Laeufe, z. B. xgb_alle=14 (die anderen: --max_versuche); "
+                             "geht an den Daemon und seine Nachfolger")
     parser.add_argument("--dry", action="store_true", default=bool(os.environ.get("DRY")), help="nur anzeigen")
     parser.add_argument("--daemon", action="store_true", help="als selbstfortsetzenden Slurm-Job starten")
     parser.add_argument("--daemon-partition", dest="daemon_partition", default=DAEMON_PARTITION,
@@ -426,7 +448,7 @@ def main(argv=None):
         return start_daemon(args)
     if args.dry:
         return refill(runs, args.limit, args.reserve, args.max_versuche, dry=True, account=args.account,
-                      waves=args.wellen)
+                      waves=args.wellen, max_tries_run=args.max_versuche_lauf)
     wp.JOBS.mkdir(exist_ok=True)
     with open(wp.JOBS / ".refill.lock", "w") as lock:
         try:
@@ -435,7 +457,7 @@ def main(argv=None):
             print("Ein anderer refill.py laeuft gerade (Sperre jobs_paper/.refill.lock) -> nichts getan")
             return 0
         return refill(runs, args.limit, args.reserve, args.max_versuche, dry=False, account=args.account,
-                      waves=args.wellen)
+                      waves=args.wellen, max_tries_run=args.max_versuche_lauf)
 
 
 if __name__ == "__main__":

@@ -228,7 +228,7 @@ def never_ran(attempt):
     return attempt["state"] == "CANCELLED" and not attempt["sekunden"]
 
 
-def escalate(tries, plan):
+def escalate(tries, plan, double_oom=False):
     """Ressourcen fuer die Wiederholung aus allen bisherigen Versuchen eines Jobs: nach TIMEOUT die naechstlaengere
     Partition ueber dem laengsten abgelaufenen Versuch, nach OUT_OF_MEMORY die naechste Speicherstufe ueber dem
     groessten OOM-Versuch, sonst der aktuelle Plan (kosten.tsv bzw. speicher_euler.tsv); nie weniger als der Plan.
@@ -244,10 +244,12 @@ def escalate(tries, plan):
     ooms = [a["mem"] or plan["mem"] for a in tries if a["state"] == "OUT_OF_MEMORY"]
     if ooms:
         mem = max(mem, speicher.next_step(max(ooms)))
+        if double_oom:          # Buendel-Laeufe (xgb_alle): doppelter Speicher, 1.5 -> 3 -> 6 -> 12 -> 24 -> 32 GB
+            mem = max(mem, speicher.step(2 * max(ooms)))
     return dict(partition=part, stunden=int(hours), mem=mem)
 
 
-def classify(jobs, tries, max_tries=3, queued=None):
+def classify(jobs, tries, max_tries=3, queued=None, double_oom=False):
     """Spalten 'slurm' (Zustand der letzten Abgabe laut sacct), 'squeue' (Zustand laut squeue, '' = nicht in der
     Schlange, None = squeue unbekannt), 'versuche' (beendet ohne Ergebnis), 'aktion' (fertig / in_schlange / neu /
     wiederholen / aufgegeben) und die Ressourcen der naechsten Abgabe (partition_neu, stunden_neu, mem_neu).
@@ -255,7 +257,8 @@ def classify(jobs, tries, max_tries=3, queued=None):
     (queued_tasks) oder None.
     in_schlange: letzte Abgabe steht in squeue oder ist laut sacct PENDING/RUNNING/...; ohne squeue zaehlt auch
     eine sacct unbekannte Abgabe als in der Schlange (nie doppelt). Mit squeue ist eine Abgabe, die weder in squeue
-    steht noch laut sacct wartet/laeuft (unbekannt, CANCELLED, NODE_FAIL, ...), keine Abgabe mehr -> wiederholen."""
+    steht noch laut sacct wartet/laeuft (unbekannt, CANCELLED, NODE_FAIL, ...), keine Abgabe mehr -> wiederholen.
+    double_oom: nach OUT_OF_MEMORY doppelter Speicher statt naechster Stufe (escalate; nur Buendel-Laeufe)."""
     slurm, live, failed, action, res = [], [], [], [], []
     for job in jobs.itertuples():
         t = tries.get(job.line, [])
@@ -276,7 +279,7 @@ def classify(jobs, tries, max_tries=3, queued=None):
         elif n_failed >= max_tries:
             action.append("aufgegeben"), res.append(plan)
         else:
-            action.append("wiederholen"), res.append(escalate(t, plan))
+            action.append("wiederholen"), res.append(escalate(t, plan, double_oom))
     out = jobs.copy()
     out["slurm"], out["versuche"], out["aktion"] = slurm, failed, action
     out["squeue"] = pd.Series(live, index=out.index, dtype=object)
@@ -325,7 +328,42 @@ def bundles(run):
     return table
 
 
-def bundle_jobs(jobs, table):
+MEASURED = "speicher_gemessen.tsv"         # jobs_paper/<lauf>/speicher_gemessen.tsv (buendel_bericht.py --messung)
+MEASURED_COLUMNS = ["suite", "task", "method", "buendel", "maxrss_gb", "oom_bei", "timeout_h"]
+
+
+def measured(run):
+    """{(suite, task, method): (maxrss_gb, oom_bei, timeout_h)} aus jobs_paper/<run>/speicher_gemessen.tsv (auf
+    Euler von buendel_bericht.py --messung geschrieben, nicht im Repo) oder {}."""
+    path = JOBS / run / MEASURED
+    if not path.exists():
+        return {}
+    frame = pd.read_csv(path, sep="\t")
+    return {(int(r.suite), int(r.task), r.method): (float(r.maxrss_gb), float(r.oom_bei), int(r.timeout_h))
+            for r in frame.itertuples()}
+
+
+def raise_plan(plan, keys, table):
+    """Plan eines Buendels (dict partition, stunden, mem) nach der Messung seiner Zeilen (keys: (suite, task,
+    method)) nur anheben, nie senken: Speicher mindestens speicher.from_peak(MaxRSS) (x 1.3, naechste Stufe) und
+    ueber dem groessten OOM, Partition laenger als der laengste TIMEOUT."""
+    part, hours, mem = plan["partition"], int(plan["stunden"]), float(plan["mem"])
+    for key in keys:
+        if key not in table:
+            continue
+        rss, oom, timeout = table[key]
+        if rss > 0:
+            mem = max(mem, speicher.from_peak(rss))
+        if oom > 0:
+            mem = max(mem, speicher.next_step(oom))
+        if timeout:
+            longer = next((p for p in PARTITIONS if p[1] > timeout), PARTITIONS[-1])
+            if longer[1] > hours:
+                part, hours = longer
+    return dict(partition=part, stunden=hours, mem=mem)
+
+
+def bundle_jobs(jobs, table, run=None):
     """Je Buendel eine Zeile (Spalte line = Buendelnummer, wie sie in den idx-Dateien steht): Angaben der ersten
     Zeile (method, seed, suite, task, name, ...), Plan aus buendel.tsv, datei 'fertig', wenn alle Zeilen fertig
     sind, sonst 'angefangen (k/n)' oder 'fehlt'; Spalte zeilen = Zeilen von jobs.tsv."""
@@ -339,6 +377,17 @@ def bundle_jobs(jobs, table):
     done = [sum(state[z] == "fertig" for z in zeilen) for zeilen in table["zeilen"]]
     out["datei"] = ["fertig" if d == len(z) else (f"angefangen ({d}/{len(z)})" if d else "fehlt")
                     for d, z in zip(done, table["zeilen"])]
+    gemessen = measured(run) if run else {}
+    if gemessen:                         # Startplan aus der Euler-Messung (Welle 2-4, neue Wiederholungen)
+        by_line = jobs.set_index("line")[["suite", "task", "method"]]
+        plans = [raise_plan(dict(partition=p, stunden=h, mem=m),
+                            {(int(by_line.at[z, "suite"]), int(by_line.at[z, "task"]), by_line.at[z, "method"])
+                             for z in zeilen}, gemessen)
+                 for p, h, m, zeilen in zip(out["partition"], out["zeitlimit"], out["mem_gb"], out["zeilen"])]
+        out["partition"] = [p["partition"] for p in plans]
+        out["zeitlimit"] = [p["stunden"] for p in plans]
+        out["stunden"] = [dict(PARTITIONS)[p["partition"]] for p in plans]
+        out["mem_gb"] = [float(p["mem"]) for p in plans]
     return out
 
 
@@ -359,7 +408,7 @@ def load_jobs(run, with_files=True, lines=False):
     cache = {}
     jobs["datei"] = [file_state(j, cache) for j in jobs.itertuples()] if with_files else "fehlt"
     table = None if lines else bundles(run)
-    return jobs if table is None else bundle_jobs(jobs, table)
+    return jobs if table is None else bundle_jobs(jobs, table, run)
 
 
 # ---------------------------------------------------------------- Uebersichten
