@@ -32,6 +32,9 @@ from pathlib import Path
 import pandas as pd
 
 MEM_STEPS = (1, 1.5, 2, 3, 4, 6, 8, 12, 16, 24, 32)   # GB je Kern
+# Buendel-Laeufe (xgb_alle) nach OOM bei 32 GB weiter (watch_paper.escalate double_oom, 29.11.2026): XGBoost hist
+# mit lossguide braucht etwa 2 x Blaetter x Spalten x Bins x 16 Byte (1002_930160 philippine: bis ~47 GB)
+BUNDLE_STEPS = MEM_STEPS + (64, 128)
 FACTOR = 1.3
 MIN_GB = 1
 MAC_OVERHEAD_GB = 0.4
@@ -53,14 +56,22 @@ def kind_of(method):
     return "default" if method == "default" else "extra" if method in EXTRA_METHODS else "hpo"
 
 
-def step(gb):
+def step(gb, steps=MEM_STEPS):
     """Kleinste Stufe >= gb (hoechstens die groesste)."""
-    return next((m for m in MEM_STEPS if m >= gb - 1e-9), MEM_STEPS[-1])
+    return next((m for m in steps if m >= gb - 1e-9), steps[-1])
 
 
-def next_step(gb):
+def next_step(gb, steps=MEM_STEPS):
     """Kleinste Stufe > gb (fuer OOM-Wiederholungen)."""
-    return next((m for m in MEM_STEPS if m > gb + 1e-9), MEM_STEPS[-1])
+    return next((m for m in steps if m > gb + 1e-9), steps[-1])
+
+
+def double_step(gb):
+    """Naechste Stufe nach OOM bei gb in Buendel-Laeufen: doppelt (BUNDLE_STEPS), aber 32 GB nicht ueberspringen
+    (1.5 -> 3 -> 6 -> 12 -> 24 -> 32 -> 64 -> 128)."""
+    target = max(next_step(gb, BUNDLE_STEPS), step(2 * gb, BUNDLE_STEPS))
+    top = MEM_STEPS[-1]
+    return top if gb < top - 1e-9 < target else target
 
 
 def from_peak(peak):

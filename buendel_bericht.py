@@ -5,7 +5,8 @@ Liest nur (submitted.tsv, buendel.tsv, jobs.tsv, sacct mit MaxRSS, squeue, Logs)
   Aufgegebene Buendel   je Buendel die Zeilen (Methode, Seed, Aufgabe, Fold, Dateistand) und alle Versuche
                         (Job-ID, Partition, Zeitlimit, Speicher, Zustand, Laufzeit, MaxRSS) mit Ursache:
                           leiter      OOM, groesster Versuch < 32 GB (Versuche reichten nicht fuer die Leiter)
-                          ueber_32    OOM bei 32 GB (braucht mehr als die Leiter hat)
+                          ueber_32    OOM bei 32 GB (Buendel gehen weiter auf 64 und 128 GB)
+                          ueber_128   OOM bei 128 GB (mehr gibt die Leiter nicht: Ausnahme, SUCHRAEUME_XGB_CAT.md)
                           timeout_120 TIMEOUT in normal.120h
                           fehler      FAILED/andere (Log-Auszug .err)
                           gemischt    sonst (z. B. OOM und TIMEOUT abwechselnd)
@@ -32,14 +33,15 @@ import pandas as pd
 import speicher
 import watch_paper as wp
 
-TOP = speicher.MEM_STEPS[-1]
+TOP = speicher.MEM_STEPS[-1]            # Ursache ueber_32
+BIG = speicher.BUNDLE_STEPS[-1]          # hoechste Stufe der Buendel (128 GB), Ursache ueber_128
 
 
-def steps_needed(mem_oom):
-    """Weitere OOM-Versuche mit Verdopplung (escalate double_oom), bis 32 GB versucht sind (0, wenn schon)."""
+def steps_needed(mem_oom, top=BIG):
+    """Weitere OOM-Versuche mit Verdopplung (escalate double_oom), bis top GB versucht sind (0, wenn schon)."""
     n, mem = 0, float(mem_oom)
-    while mem < TOP - 1e-9:
-        mem = max(speicher.next_step(mem), speicher.step(2 * mem))
+    while mem < top - 1e-9:
+        mem = speicher.double_step(mem)
         n += 1
     return n
 
@@ -50,11 +52,13 @@ def cause(tries):
     states = {a["state"] for a in bad}
     ooms = [a["mem"] for a in bad if a["state"] == "OUT_OF_MEMORY"]
     if states == {"OUT_OF_MEMORY"}:
-        return "ueber_32" if max(ooms) >= TOP - 1e-9 else "leiter"
+        return "ueber_128" if max(ooms) >= BIG - 1e-9 else "ueber_32" if max(ooms) >= TOP - 1e-9 else "leiter"
     if states == {"TIMEOUT"} and any(a["partition"] == wp.PARTITIONS[-1][0] for a in bad):
         return "timeout_120"
     if states and states <= {"FAILED", "CANCELLED", "NODE_FAIL", "BOOT_FAIL"}:
         return "fehler"
+    if ooms and max(ooms) >= BIG - 1e-9:
+        return "ueber_128"
     if ooms and max(ooms) >= TOP - 1e-9:
         return "ueber_32"
     return "gemischt"
@@ -130,14 +134,14 @@ def report(run, jobs, lines, tries, max_tries, show_all=False):
     print(f"\nAufgegeben nach Ursache: {dict(causes)}")
     over = [(b, a) for b, t in tries.items() for a in t
             if a["state"] == "OUT_OF_MEMORY" and float(a["mem"] or 0) >= TOP - 1e-9]
-    print(f"OOM bei {speicher.fmt(TOP)} GB: {len(over)} Versuche in {len({b for b, _ in over})} Buendeln"
+    print(f"OOM bei {speicher.fmt(TOP)} GB oder mehr: {len(over)} Versuche in {len({b for b, _ in over})} Buendeln"
           + (f"; MaxRSS dabei {min(a['rss'] for _, a in over):.1f} bis {max(a['rss'] for _, a in over):.1f} GB"
              if over else ""))
     if show_all:
         for b, a in over:
             keys = sorted({(lines.at[z, 'suite'], lines.at[z, 'task'], lines.at[z, 'method'])
                            for z in jobs.set_index('line').at[b, 'zeilen']})
-            print(f"  Buendel {b} {a['id']}_{a['index']} MaxRSS {a['rss']:.1f} GB: {keys}")
+            print(f"  Buendel {b} {a['id']}_{a['index']} {speicher.fmt(a['mem'])} GB MaxRSS {a['rss']:.1f} GB: {keys}")
     flat = [a for t in tries.values() for a in t if a["state"] and a["state"] != "COMPLETED" and not wp.never_ran(a)]
     print(f"Fehlversuche aller Buendel: {dict(Counter(a['state'] for a in flat))}")
     print("  OOM nach angefordertem Speicher (GB): "
@@ -145,11 +149,11 @@ def report(run, jobs, lines, tries, max_tries, show_all=False):
                                                                            if a['state'] == 'OUT_OF_MEMORY').items())))
     print("  TIMEOUT nach Partition: " + str(dict(Counter(a["partition"] for a in flat if a["state"] == "TIMEOUT"))))
     leiter = [max(float(a["mem"] or 0) for a in tries[j.line] if a["state"] == "OUT_OF_MEMORY")
-              for j in gave_up.itertuples() if cause(tries.get(j.line, [])) == "leiter"]
+              for j in gave_up.itertuples() if cause(tries.get(j.line, [])) in ("leiter", "ueber_32")]
     if leiter:
         need = [steps_needed(m) for m in leiter]
-        print(f"Ursache leiter: groesster OOM-Versuch {dict(Counter(speicher.fmt(m) for m in leiter))} GB; mit "
-              f"Verdopplung bis 32 GB noch hoechstens {max(need)} Versuche -> --max_versuche_lauf "
+        print(f"Ursache leiter/ueber_32: groesster OOM-Versuch {dict(Counter(speicher.fmt(m) for m in leiter))} GB; mit "
+              f"Verdopplung bis 128 GB noch hoechstens {max(need)} Versuche -> --max_versuche_lauf "
               f"{run}={max_tries + max(need) + 2} reicht (2 Reserve fuer TIMEOUT/Knotenfehler)")
     done = jobs[jobs["aktion"] == "fertig"]
     rss = [max(a["rss"] for a in tries.get(b, [{"rss": 0.0}])) for b in done["line"]]

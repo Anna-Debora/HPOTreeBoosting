@@ -55,7 +55,7 @@ aufgegeben gelten je Buendel, fertig ist es, wenn alle seine Zeilen fertig sind;
 ueberspringt die Wiederholung (--resume, SCHON FERTIG).
 Nur ein Daemon fuer alle Laeufe (die Schlange ist gemeinsam): python refill.py --run gpb_alle,xgb_alle --wellen 1
 --limit 8000 --daemon (gpb_alle kommt vor xgb_alle). cat_alle nicht abschicken (26.11.2026: CatBoost entfaellt).
-Buendel-Laeufe (29.11.2026): nach OUT_OF_MEMORY doppelter Speicher (1.5 -> 3 -> 6 -> 12 -> 24 -> 32 GB) statt der
+Buendel-Laeufe (29.11.2026): nach OUT_OF_MEMORY doppelter Speicher (1.5 -> 3 -> 6 -> 12 -> 24 -> 32 -> 64 -> 128 GB) statt der
 naechsten Stufe; Startplan aus jobs_paper/<lauf>/speicher_gemessen.tsv (buendel_bericht.py --messung, nur anheben);
 eigene Versuchsgrenze mit --max_versuche_lauf xgb_alle=14 (gpb_alle behaelt --max_versuche).
 

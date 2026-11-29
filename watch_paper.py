@@ -243,9 +243,10 @@ def escalate(tries, plan, double_oom=False):
             part, hours = longer
     ooms = [a["mem"] or plan["mem"] for a in tries if a["state"] == "OUT_OF_MEMORY"]
     if ooms:
-        mem = max(mem, speicher.next_step(max(ooms)))
-        if double_oom:          # Buendel-Laeufe (xgb_alle): doppelter Speicher, 1.5 -> 3 -> 6 -> 12 -> 24 -> 32 GB
-            mem = max(mem, speicher.step(2 * max(ooms)))
+        if double_oom:          # Buendel-Laeufe (xgb_alle): doppelter Speicher (speicher.double_step), bis 128 GB
+            mem = max(mem, speicher.double_step(max(ooms)))
+        else:
+            mem = max(mem, speicher.next_step(max(ooms)))
     return dict(partition=part, stunden=int(hours), mem=mem)
 
 
@@ -355,7 +356,7 @@ def raise_plan(plan, keys, table):
         if rss > 0:
             mem = max(mem, speicher.from_peak(rss))
         if oom > 0:
-            mem = max(mem, speicher.next_step(oom))
+            mem = max(mem, speicher.next_step(oom, speicher.BUNDLE_STEPS))
         if timeout:
             longer = next((p for p in PARTITIONS if p[1] > timeout), PARTITIONS[-1])
             if longer[1] > hours:

@@ -30,16 +30,20 @@ class EscalateTests(unittest.TestCase):
             mem = wp.escalate([attempt("OUT_OF_MEMORY", mem)], PLAN, True)["mem"]
             ladder.append(mem)
         self.assertEqual(ladder, [3, 6, 12, 24, 32])
-        self.assertEqual(wp.escalate([attempt("OUT_OF_MEMORY", 32)], PLAN, True)["mem"], 32)
+        self.assertEqual(wp.escalate([attempt("OUT_OF_MEMORY", 32)], PLAN, True)["mem"], 64)
+        self.assertEqual(wp.escalate([attempt("OUT_OF_MEMORY", 64)], PLAN, True)["mem"], 128)
+        self.assertEqual(wp.escalate([attempt("OUT_OF_MEMORY", 128)], PLAN, True)["mem"], 128)
+        self.assertEqual(wp.escalate([attempt("OUT_OF_MEMORY", 32)], PLAN)["mem"], 32)    # gpb_alle: bleibt 32
 
     def test_timeout_unchanged(self):
         out = wp.escalate([attempt("TIMEOUT", 1.5, hours=4)], PLAN, True)
         self.assertEqual((out["partition"], out["stunden"], out["mem"]), ("normal.24h", 24, 1.5))
 
     def test_steps_needed(self):
-        self.assertEqual(bb.steps_needed(8), 2)        # 16, 32
-        self.assertEqual(bb.steps_needed(32), 0)
-        self.assertEqual(bb.steps_needed(1.5), 5)
+        self.assertEqual(bb.steps_needed(8), 4)        # 16, 32, 64, 128
+        self.assertEqual(bb.steps_needed(32), 2)
+        self.assertEqual(bb.steps_needed(128), 0)
+        self.assertEqual(bb.steps_needed(1.5), 7)        # 3 6 12 24 32 64 128
 
 
 class RaisePlanTests(unittest.TestCase):
@@ -138,7 +142,7 @@ class ReportTests(unittest.TestCase):
             bb.report("xgb_alle", jobs, lines, tries, 6)
         text = out.getvalue()
         self.assertIn("Ursache: leiter", text)
-        self.assertIn("xgb_alle=10", text)                      # 6 + 2 (8 -> 16 -> 32) + 2
+        self.assertIn("xgb_alle=12", text)                      # 6 + 4 (8 -> 16 -> 32 -> 64 -> 128) + 2
         table = bb.measurement_table(jobs, lines, tries)
         b1 = {(int(lines.at[z, "suite"]), int(lines.at[z, "task"]), lines.at[z, "method"])
               for z in wp.bundles("xgb_alle")["zeilen"][0]}
@@ -151,6 +155,7 @@ class ReportTests(unittest.TestCase):
 
     def test_cause(self):
         self.assertEqual(bb.cause([attempt("OUT_OF_MEMORY", 32)]), "ueber_32")
+        self.assertEqual(bb.cause([attempt("OUT_OF_MEMORY", 128)]), "ueber_128")
         self.assertEqual(bb.cause([attempt("TIMEOUT", 4, "normal.120h", 120)]), "timeout_120")
         self.assertEqual(bb.cause([attempt("FAILED", 4)]), "fehler")
         self.assertEqual(bb.cause([attempt("TIMEOUT", 4), attempt("OUT_OF_MEMORY", 4)]), "gemischt")

@@ -140,3 +140,23 @@ hat wie beim Paper 135 Punkte (`--paper_grid`).
 ## Default
 
 Default ist jeweils der Bibliotheks-Default (wie `run_default.py` heute je Bibliothek).
+
+## Speicher XGBoost (29.11.2026, xgb_alle Welle 1)
+
+Bei `hist` mit `lossguide` hält XGBoost je Baumknoten ein Histogramm (Gradient und Hesse, je 8 Byte) über alle
+Spalten und Bins. Der Speicher wächst darum etwa wie 2 × Blätter × Spalten × Bins × 16 Byte; die Bins sind höchstens
+`max_bin`, praktisch auch höchstens die Zahl der Trainingszeilen. Bei fast allen Aufgaben bleibt das klein (MaxRSS
+der fertigen Bündel: Median 0,65 GB, 90 % 2,86 GB). Ausreißer ist 1002_930160 (philippine): 5'832 Zeilen,
+308 stetige Spalten, `max_bin` bis 5'832. Konfigurationen mit vielen Blättern und hohem `max_bin`
+(z. B. num_leaves ≥ 512, max_bin ≥ 4'000) brauchen 25 bis etwa 47 GB. Mac-Messung, 4'665 Trainingszeilen, 2 Runden,
+peak memory footprint: 128 Blätter 5,1 GB, 256 Blätter 10,8 GB, 512 Blätter 23,4 GB; max_bin 1'000 bei 1024
+Blättern 4,8 GB. Euler: OOM bei 32 GB in TPE, GP-BO und Zufallsgitter, MaxRSS 29,7 bis 33,4 GB.
+
+Behandlung: Für die Bündel von xgb_alle geht die Speicherleiter nach OOM bei 32 GB auf 64 und 128 GB
+(`speicher.BUNDLE_STEPS`). Suchraum und Ergebnisse bleiben dabei unverändert. gpb_alle behält die Leiter bis 32 GB.
+Reicht auch 128 GB nicht, gibt es zwei Möglichkeiten:
+1. `max_cached_hist_node` begrenzen (XGBoost ≥ 2.0). Damit werden Histogramme neu berechnet statt zwischengespeichert.
+   Lokal (256 Blätter, max_bin 5'832, 20 Runden) waren die Vorhersagen bitgleich, mit 1,5 statt 10,8 GB.
+   Vor dem Einsatz muss das an Fold-Ergebnissen gegen den Lauf ohne Grenze geprüft werden.
+2. Dokumentierte Ausnahme: philippine wird für XGBoost bei allen Methoden aus dem Vergleich genommen (344 statt
+   345 Aufgaben). Begründung ist der Speicherbedarf des Suchraums, nicht das Ergebnis einer Methode.
