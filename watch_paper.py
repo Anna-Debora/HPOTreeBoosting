@@ -49,7 +49,7 @@ import speicher
 from run_ablation import expected_rows
 
 JOBS = Path("jobs_paper")
-RUN_ORDER = ["paper", "l1_270", "extra", "gpb", "gpb_l1", "gpb_alle", "xgb_alle", "cat_alle"]
+RUN_ORDER = ["paper", "l1_270", "extra", "gpb", "gpb_l1", "gpb_l1_hb", "gpb_alle", "xgb_alle", "cat_alle"]
 # XGBoost/CatBoost: Speicher aus kosten.tsv (Mac-Messung der Bibliothek), nicht aus speicher_euler.tsv (GPBoost);
 # nach OUT_OF_MEMORY eskaliert escalate() je Job wie sonst
 LIBRARY_RUNS = ("xgb_alle", "cat_alle")      # Reihenfolge wie refill.py
@@ -658,7 +658,7 @@ def pending_mismatch(run, jobs, tries):
 
 
 # ---------------------------------------------------------------- Prognose
-JOB_NAMES = ("hpo-paper", "hpo-l1_270", "hpo-extra", "hpo-gpb", "hpo-gpb_l1", "hpo-gpb_alle", "hpo-xgb_alle",
+JOB_NAMES = ("hpo-paper", "hpo-l1_270", "hpo-extra", "hpo-gpb", "hpo-gpb_l1", "hpo-gpb_l1_hb", "hpo-gpb_alle", "hpo-xgb_alle",
              "hpo-cat_alle")
 MIN_CALIBRATION_JOBS = 20     # so viele fertige Jobs braucht der Faktor tatsaechlich / Schaetzung
 
@@ -828,7 +828,7 @@ if __name__ == "__main__":
     parser.add_argument("--speicher", action="store_true", help="MaxRSS je Aufgabe, schreibt speicher_euler.tsv")
     parser.add_argument("--max_versuche", type=int, default=3)
     args = parser.parse_args()
-    runs = args.run or ["paper", "l1_270", *[r for r in ("extra", "gpb", "gpb_l1", "gpb_alle", "xgb_alle", "cat_alle") if (JOBS / r / "jobs.tsv").exists()]]
+    runs = args.run or ["paper", "l1_270", *[r for r in ("extra", "gpb", "gpb_l1", "gpb_l1_hb", "gpb_alle", "xgb_alle", "cat_alle") if (JOBS / r / "jobs.tsv").exists()]]
     if args.speicher:
         memory_report(runs)
     else:

@@ -163,7 +163,7 @@ def scan(runs, queued):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--run", choices=(*RUNS, "extra", "gpb", "gpb_l1", "gpb_alle", "xgb_alle", "cat_alle", "beide", "alle"), default="beide",
+    parser.add_argument("--run", choices=(*RUNS, "extra", "gpb", "gpb_l1", "gpb_l1_hb", "gpb_alle", "xgb_alle", "cat_alle", "beide", "alle"), default="beide",
                         help="beide = paper + l1_270 (Standard), alle = dazu extra (ohne gpb, gpb_l1, gpb_alle)")
     parser.add_argument("--loeschen", action="store_true",
                         help="defekte Dateien und .tmp-Reste loeschen (smac3_output nie)")

@@ -132,6 +132,10 @@ GPB_L1_METHODS = ("random_search", "tpe", "gp_bo", "SMAC")
 GPB_L1_COST_FACTOR = {**GPB_COST_FACTOR, "random_search": 1.0}
 GPB_L1_RUN = dict(folder="Results_gpb_l1", trials=270, flags="--l1 on --scales gpboost", methods=GPB_L1_METHODS,
                   cost_factor=GPB_L1_COST_FACTOR, longest_first=True)
+# Lauf gpb_l1_hb (1.12.2026): Hyperband mit lambda_l1 (log) wie gpb_l1, in denselben Ordner Results_gpb_l1 (fehlte
+# dort, siehe vergleich_l1_t135.md); Hyperband ignoriert --trials (R = 2150, eta = 2.8), 270 nur wie in gpb_l1
+GPB_L1_HB_RUN = dict(folder="Results_gpb_l1", trials=270, flags="--l1 on --scales gpboost", methods=("hyperband",),
+                     cost_factor={"hyperband": GPB_COST_FACTOR["hyperband"]}, longest_first=True)
 NEW_SUITES = (1001, 1002)
 GPB_ALLE_METHODS = METHODS + EXTRA_METHODS
 GPB_ALLE_OLD_METHODS = EXTRA_METHODS            # alte Aufgaben: der Rest kommt aus Results_gpb / Results_paper
@@ -181,7 +185,8 @@ WELLE1_CORES = (60, 500, 600, 800, 1000, 2000)
 CAT_ALLE_RUN = library_run("catboost", "Results_cat_alle")
 ALLE_RUNS = {"gpb_alle": GPB_ALLE_RUN, "xgb_alle": XGB_ALLE_RUN, "cat_alle": CAT_ALLE_RUN}
 LIBRARY_RUNS = ("xgb_alle", "cat_alle")
-ALL_RUNS = {**RUNS, "extra": EXTRA_RUN, "gpb": GPB_RUN, "gpb_l1": GPB_L1_RUN, **ALLE_RUNS}
+ALL_RUNS = {**RUNS, "extra": EXTRA_RUN, "gpb": GPB_RUN, "gpb_l1": GPB_L1_RUN, "gpb_l1_hb": GPB_L1_HB_RUN,
+            **ALLE_RUNS}
 ALL_METHODS = METHODS + EXTRA_METHODS
 # Probe des Laufs extra: die zwei schnellsten Aufgaben laut zeitmessung_mac.tsv (Regression, Klassifikation)
 EXTRA_PROBE = ((335, 361093), (337, 361278))   # analcatdata_supreme (Regression), heloc (Klassifikation); Seed 27225
@@ -1138,7 +1143,7 @@ if __name__ == "__main__":
     parser.add_argument("--memory", default="jobs_paper/speicher_mac.tsv", help="aus measure_memory.py")
     parser.add_argument("--euler", default="jobs_paper/speicher_euler.tsv", help="aus watch_paper.py --speicher")
     parser.add_argument("--faktor", help="laufzeiten_gpb_alle.tsv (Euler) -> " + FAKTOR_ECHT + ", dann Ende")
-    parser.add_argument("--run", choices=("paper+l1_270", "extra", "gpb", "gpb_l1", "gpb_alle", "xgb_alle", "cat_alle"), default="paper+l1_270",
+    parser.add_argument("--run", choices=("paper+l1_270", "extra", "gpb", "gpb_l1", "gpb_l1_hb", "gpb_alle", "xgb_alle", "cat_alle"), default="paper+l1_270",
                         help="extra: nur den Lauf extra (BOHB, DEHB, HEBO) schreiben; gpb: nur den Lauf gpb (korrekte "
                              "Skalen ohne lambda_l1); gpb_l1: wie gpb mit lambda_l1 (log) und 270 Versuchen; "
                              "gpb_alle: GPBoost, alle Methoden und Datensaetze, Skalen gpboost, ohne lambda_l1; "
@@ -1151,7 +1156,7 @@ if __name__ == "__main__":
         main_extra(args.out, args.timing, args.memory, args.euler)
     elif args.run in ALLE_RUNS:
         main_alle(args.out, args.run, memory=args.memory, euler=args.euler)
-    elif args.run in ("gpb", "gpb_l1"):
+    elif args.run in ("gpb", "gpb_l1", "gpb_l1_hb"):
         main_gpb(args.out, args.timing, args.memory, args.euler, run=args.run)
     else:
         main(args.out, args.timing, args.memory, args.euler)

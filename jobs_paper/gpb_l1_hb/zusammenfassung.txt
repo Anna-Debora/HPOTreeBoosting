@@ -1,0 +1,12 @@
+Lauf gpb_l1_hb -> Results_gpb_l1/: 1180 Jobs (hyperband x 59 Aufgaben x 20 Seeds), Flags '--l1 on --scales gpboost', 270 Versuche, geschaetzt 4,309 Kernstunden (Zeitlimits zusammen 9,200 h; Faktoren gegenueber paper {'hyperband': 2.0})
+  je Methode: {'hyperband': 4309}
+  teuerste Jobs: superconduct hyperband 17.0 h, Allstate_Claims_Severity hyperband 16.1 h, MiniBooNE hyperband 15.3 h, Airlines_DepDelay_1M hyperband 11.8 h, Higgs hyperband 10.3 h
+  Partitionen: normal.4h 600, normal.24h 520, normal.120h 60
+  Speicher je Job: 1 GB 480, 1.5 GB 400, 2 GB 80, 3 GB 80, 4 GB 40, 6 GB 20, 8 GB 40, 12 GB 40
+  Probe: 2 Jobs (Zeilen 141, 1161): analcatdata_supreme hyperband 0.14 h, heloc hyperband 0.13 h
+  Reihenfolge: laengste Jobs zuerst (geschaetzte Kernstunden absteigend, ueber alle Wellen)
+  Welle 1 (Seeds 1-5): 295 Jobs, 1,077 Kernstunden, bei 400 Kernen ~0.7 Tage, bei 8026 Kernen ~0.7 Tage (laengster Job 17.0 h)
+  Welle 2 (Seeds 6-10): 295 Jobs, 1,077 Kernstunden, bei 400 Kernen ~0.7 Tage, bei 8026 Kernen ~0.7 Tage (laengster Job 17.0 h)
+  Welle 3 (Seeds 11-15): 295 Jobs, 1,077 Kernstunden, bei 400 Kernen ~0.7 Tage, bei 8026 Kernen ~0.7 Tage (laengster Job 17.0 h)
+  Welle 4 (Seeds 16-20): 295 Jobs, 1,077 Kernstunden, bei 400 Kernen ~0.7 Tage, bei 8026 Kernen ~0.7 Tage (laengster Job 17.0 h)
+Alle Wellen: 1,180 Jobs, 4,308 Kernstunden. Abschicken: python refill.py --run gpb_l1_hb. Probe zuerst: bash jobs_paper/submit_gpb_l1_hb.sh probe
