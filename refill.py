@@ -65,6 +65,7 @@ Aufruf (Euler, ~/HPOTreeBoosting, .venv aktiv):
     python refill.py --run gpb                   # nur den Lauf gpb
     python refill.py --run gpb_l1                # nur den Lauf gpb_l1 (laengste Jobs zuerst)
     python refill.py --run gpb_l1_hb             # Hyperband mit l1 (log) nach Results_gpb_l1
+    python refill.py --run xgb_default100        # XGBoost-Default mit 100 Runden (4 Buendel, 345 Aufgaben)
     python refill.py --run gpb_alle              # nur den Lauf gpb_alle (laengste Jobs zuerst)
     python refill.py --run gpb_alle,xgb_alle,cat_alle   # alle drei Bibliotheken
     python refill.py --run alle,gpb --daemon     # Daemon fuer paper, l1_270, extra und gpb
@@ -103,12 +104,14 @@ import watch_paper as wp
 
 RUNS = ("paper", "l1_270")                 # --run beide
 ALL_RUNS = RUNS + ("extra",)               # --run alle
-KNOWN_RUNS = ALL_RUNS + ("gpb", "gpb_l1", "gpb_l1_hb", "gpb_alle", "xgb_alle", "cat_alle")  # mit jobs_paper/<lauf>/submitted.tsv (gpb* nur ausdruecklich)
+KNOWN_RUNS = ALL_RUNS + ("gpb", "gpb_l1", "gpb_l1_hb", "gpb_alle", "xgb_alle", "cat_alle",
+                           "xgb_default100")  # mit jobs_paper/<lauf>/submitted.tsv (gpb* nur ausdruecklich)
 LONGEST_FIRST = ("gpb_l1", "gpb_l1_hb", "gpb_alle", "xgb_alle", "cat_alle")                # Abgabe nur nach Spalte reihenfolge (laengste zuerst), nicht nach Welle
 RUN_GROUPS = {"beide": RUNS, "alle": ALL_RUNS}
 SBATCH_SCRIPTS = {"extra": "jobs_paper/run_extra_job.sbatch", **{r: "jobs_paper/run_alle_job.sbatch"
                                                                    for r in ("gpb_alle", "cat_alle")},
-                  "xgb_alle": "jobs_paper/run_buendel_job.sbatch"}      # sonst jobs_paper/run_paper_job.sbatch
+                  "xgb_alle": "jobs_paper/run_buendel_job.sbatch",
+                  "xgb_default100": "jobs_paper/run_buendel_job.sbatch"}      # sonst jobs_paper/run_paper_job.sbatch
 MAX_ARRAY = 1000
 HOURS = dict(wp.PARTITIONS)
 DAEMON = "hpo-refill"

@@ -1,0 +1,4 @@
+Lauf xgb_default100 -> Results_xgb_default100/default/xgboost/: 345 Default-Jobs (XGBoost, 100 Runden, ohne Early Stopping) in 4 Buendeln (Slurm-Jobs), normal.4h, 4 h
+  Buendel: 1: 87 Aufgaben, 1 GB, ~20 min, 2: 86 Aufgaben, 1 GB, ~20 min, 3: 86 Aufgaben, 1.5 GB, ~20 min, 4: 86 Aufgaben, 12 GB, ~20 min
+  geschaetzt 34.5 Kernstunden (Kostenmodell), echt ~79 min
+Abschicken: python refill.py --run xgb_default100 --max_versuche 6

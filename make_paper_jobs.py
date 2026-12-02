@@ -920,6 +920,52 @@ def main_gpb_alle(out, check=True, **kw):
     return main_alle(out, "gpb_alle", check=check, **kw)
 
 
+XGB_DEFAULT100 = "xgb_default100"
+XGB_DEFAULT100_FOLDER = "Results_xgb_default100"
+XGB_DEFAULT100_BUNDLES = 4          # nach Speicher sortiert, je etwa 86 Aufgaben; Zeitlimit 4 h (TIMEOUT eskaliert)
+
+
+def main_xgb_default100(out="jobs_paper"):
+    """Lauf xgb_default100 (1.12.2026): XGBoost-Default mit 100 Boosting-Runden (methods.DEFAULT_ROUNDS, wie GPBoost),
+    alle 345 Aufgaben neu nach Results_xgb_default100/default/xgboost/ (die alten 10-Runden-Dateien in
+    Results_xgb_alle bleiben unberuehrt). Zeilen = die Default-Zeilen von xgb_alle mit anderem Ordner, Kosten und
+    Speicher aus jobs_paper/xgb_alle/kosten.tsv; XGB_DEFAULT100_BUNDLES Buendel (run_buendel_job.sbatch), weil
+    jeder Job nur Sekunden bis Minuten braucht. Abschicken: python refill.py --run xgb_default100."""
+    out = Path(out)
+    folder = out / XGB_DEFAULT100
+    folder.mkdir(parents=True, exist_ok=True)
+    columns = ["method", "seed", "suite", "task", "trials", "folder", "flags"]
+    jobs = pd.read_csv(out / "xgb_alle" / "jobs.tsv", sep="\t", header=None, names=columns, keep_default_na=False)
+    costs = pd.read_csv(out / "xgb_alle" / "kosten.tsv", sep="\t", keep_default_na=False)
+    keep = (jobs["method"] == "default").values
+    jobs, costs = jobs[keep].reset_index(drop=True), costs[keep].reset_index(drop=True)
+    jobs["folder"] = costs["folder"] = XGB_DEFAULT100_FOLDER
+    costs["welle"] = 1
+    order = costs.sort_values(["mem_gb", "suite", "task"], kind="stable").index
+    jobs, costs = jobs.loc[order].reset_index(drop=True), costs.loc[order].reset_index(drop=True)
+    costs["reihenfolge"] = range(len(costs), 0, -1)
+    jobs[columns].to_csv(folder / "jobs.tsv", sep="\t", index=False, header=False)
+    costs.to_csv(folder / "kosten.tsv", sep="\t", index=False)
+    rows = []
+    for b, part in enumerate(np.array_split(np.arange(len(jobs)), XGB_DEFAULT100_BUNDLES), 1):
+        sel = costs.loc[part]
+        rows.append(dict(buendel=b, zeilen=",".join(str(i + 1) for i in part), welle=1,
+                         kernstunden=round(float(sel["kernstunden"].sum()), 3),
+                         minuten_echt=round(float(sel["minuten_echt"].sum()), 1), partition="normal.4h", stunden=4,
+                         zeitlimit=4, mem_gb=float(sel["mem_gb"].max()), reihenfolge=XGB_DEFAULT100_BUNDLES + 1 - b))
+    bundles = pd.DataFrame(rows)
+    bundles.to_csv(folder / "buendel.tsv", sep="\t", index=False)
+    summary = [f"Lauf {XGB_DEFAULT100} -> {XGB_DEFAULT100_FOLDER}/default/xgboost/: {len(jobs)} Default-Jobs "
+               f"(XGBoost, 100 Runden, ohne Early Stopping) in {len(bundles)} Buendeln (Slurm-Jobs), normal.4h, 4 h",
+               "  Buendel: " + ", ".join(f"{r.buendel}: {len(r.zeilen.split(','))} Aufgaben, {speicher.fmt(r.mem_gb)} GB, "
+                                         f"~{r.minuten_echt:.0f} min" for r in bundles.itertuples()),
+               f"  geschaetzt {costs['kernstunden'].sum():.1f} Kernstunden (Kostenmodell), echt ~{costs['minuten_echt'].sum():.0f} min",
+               f"Abschicken: python refill.py --run {XGB_DEFAULT100} --max_versuche 6", ""]
+    (folder / "zusammenfassung.txt").write_text("\n".join(summary))
+    print("\n".join(summary))
+    return jobs, bundles
+
+
 def main_alle(out, run="gpb_alle", pred="jobs_paper/zeitmessung_neu_hochrechnung.tsv",
               memory="jobs_paper/speicher_mac.tsv", memory_new="jobs_paper/speicher_neu_mac.tsv",
               euler="jobs_paper/speicher_euler.tsv", check=True):
@@ -1143,7 +1189,8 @@ if __name__ == "__main__":
     parser.add_argument("--memory", default="jobs_paper/speicher_mac.tsv", help="aus measure_memory.py")
     parser.add_argument("--euler", default="jobs_paper/speicher_euler.tsv", help="aus watch_paper.py --speicher")
     parser.add_argument("--faktor", help="laufzeiten_gpb_alle.tsv (Euler) -> " + FAKTOR_ECHT + ", dann Ende")
-    parser.add_argument("--run", choices=("paper+l1_270", "extra", "gpb", "gpb_l1", "gpb_l1_hb", "gpb_alle", "xgb_alle", "cat_alle"), default="paper+l1_270",
+    parser.add_argument("--run", choices=("paper+l1_270", "extra", "gpb", "gpb_l1", "gpb_l1_hb", "gpb_alle", "xgb_alle", "cat_alle", "xgb_default100"),
+                        default="paper+l1_270",
                         help="extra: nur den Lauf extra (BOHB, DEHB, HEBO) schreiben; gpb: nur den Lauf gpb (korrekte "
                              "Skalen ohne lambda_l1); gpb_l1: wie gpb mit lambda_l1 (log) und 270 Versuchen; "
                              "gpb_alle: GPBoost, alle Methoden und Datensaetze, Skalen gpboost, ohne lambda_l1; "
@@ -1152,7 +1199,9 @@ if __name__ == "__main__":
     if args.faktor:
         print(echt_faktoren(args.faktor).round(3).to_string(index=False))
         sys.exit(0)
-    if args.run == "extra":
+    if args.run == XGB_DEFAULT100:
+        main_xgb_default100(args.out)
+    elif args.run == "extra":
         main_extra(args.out, args.timing, args.memory, args.euler)
     elif args.run in ALLE_RUNS:
         main_alle(args.out, args.run, memory=args.memory, euler=args.euler)

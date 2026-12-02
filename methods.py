@@ -33,6 +33,17 @@ from task_types import is_classification
 
 
 CATBOOST_MAX_BORDER_COUNT = 1024
+# Default (run_default.py): Boosting-Runden ohne Early Stopping; GPBoost nimmt den Standard von gpb.train (100),
+# XGBoost bekommt sie ausdruecklich (sonst 10, Standard von xgb.train). CatBoost unveraendert (Lauf entfaellt).
+DEFAULT_ROUNDS = 100
+# Standardwerte je Bibliothek in den Spalten des Default-Ergebnisses (GPBoost-Namen). XGBoost 2.1.4: eta 0.3,
+# min_child_weight 1, max_depth 6 (depthwise), reg_lambda 1, max_leaves 0 (= unbegrenzt), max_bin 256.
+DEFAULT_PARAMS = {
+    "gpboost": {'learning_rate': 0.1, 'min_data_in_leaf': 20, 'max_depth': -1, 'lambda_l2': 0, 'num_leaves': 31,
+                'max_bin': 255},
+    "xgboost": {'learning_rate': 0.3, 'min_data_in_leaf': 1, 'max_depth': 6, 'lambda_l2': 1, 'num_leaves': 0,
+                'max_bin': 256},
+}
 
 # Skalen der Suchraeume (--scales in run_ablation.py). Bereiche (Grenzen) sind in beiden gleich, nur die Skala nicht.
 #   paper    Stand des Papers: alle Zahl-Parameter linear (bitgleich zum alten Code).
@@ -441,21 +452,20 @@ class ParameterOptimization:
         
         
         params = {}
+        train_options = {"params": params, "verbose_eval": False}
+        if self.library == "xgboost":
+            # 1.12.2026: 100 Runden wie GPBoost (gpb.train-Standard), ohne Early Stopping; vorher fiel
+            # _train_and_predict auf n_iter = 10 zurueck (= Standard von xgb.train)
+            train_options["num_boost_round"] = DEFAULT_ROUNDS
         y_pred, _ = self._train_and_predict(
             library=self.library,
             X_train=X_train_full,
             y_train=y_train_full,
             X_predict=X_test,
-            train_options={"params": params, "verbose_eval": False},
+            train_options=train_options,
         )
-        default_params = {
-            'learning_rate': [0.1],
-            'min_data_in_leaf': [20],
-            'max_depth': [-1],
-            'lambda_l2': [0],
-            'num_leaves': [31],
-            'max_bin':[255]
-        }
+        # Spalten mit GPBoost-Namen; Werte = die Standardwerte der jeweiligen Bibliothek (DEFAULT_PARAMS)
+        default_params = {k: [v] for k, v in DEFAULT_PARAMS.get(self.library, DEFAULT_PARAMS["gpboost"]).items()}
         df = pd.DataFrame.from_dict(default_params)
         # Evaluate the model based on the respective task
         if is_classification(self.suite_id):
