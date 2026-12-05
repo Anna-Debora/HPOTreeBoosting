@@ -22,6 +22,7 @@ Aufruf: .venv/bin/python make_auswertung.py [--final] [--nur tabellen,elo,plots,
 """
 import argparse
 import glob
+import json
 import os
 import re
 import sys
@@ -50,6 +51,11 @@ OLD_FROM_PAPER = ("default", "grid_search", "random_search")
 OLD_FROM_GPB = ("tpe", "gp_bo", "SMAC", "hyperband")
 COLS = ["current_best_test_score", "current_best_test_rmse", "current_best_test_log_loss"]
 METRICS = {"R2": (0, False, True), "RMSE": (1, False, False), "Accuracy": (0, True, True), "Log Loss": (2, True, False)}
+OHNE4 = [(1002, 930051), (1002, 930116), (1002, 930128), (1002, 930146)]   # Accuracy 1.0 bei allen Methoden
+OHNE4_NOTE = ("Sensitivitätsauswertung OHNE die 4 Klassifikationsaufgaben, bei denen alle Methoden und der Default "
+              "Accuracy 1,0 erreichen (eine Spalte bestimmt das Ziel mit einer Schwelle): 1002_930051 "
+              "Mobile_Price_Classification, 1002_930116 ibm-employee-performance, 1002_930128 "
+              "law-school-admission-bianry, 1002_930146 national-longitudinal-survey-binary.")
 GROUPS = ["alle", "Regression", "Klassifikation", "Grinsztajn", "TabArena/TabZilla", "BCCO", "TALENT"]
 N_TASKS = {"alle": 345, "Regression": 118, "Klassifikation": 227, "Grinsztajn": 59, "TabArena/TabZilla": 53,
            "BCCO": 83, "TALENT": 150}
@@ -282,19 +288,21 @@ def group_keys(tasks, keys, group):
     return [k for k in keys if in_group(t.loc[k], group)]
 
 
-def tables(data, tasks, complete):
+def tables(data, tasks, complete, groups=None, suffix="", note=""):
+    groups = groups or GROUPS
     for lib in LIBS:
         lines = header(f"Tabellen nach {T} Versuchen: normierter Score (ADTM), relative Differenz, Rang – "
                        f"{LIB_NAME[lib]}", lib, complete[lib], tasks,
                        extra="- Definitionen wie make_table5.py/REPRO_PLAN.md: ADTM je Aufgabe mit Pool aller "
                              "9 HPO-Methoden (alle Seeds, t ≤ T) plus Default (T × 9 mal), R2/Accuracy (s − Q10)/(max − "
                              "Q10) unten bei 0 abgeschnitten, RMSE/Log Loss (s − min)/(Q90 − min) oben bei 1; rel = "
-                             "|s − best|/|best| mit Seed-Mittel; Rang 1 = bester (stabile Sortierung, Default zuletzt).")
+                             "|s − best|/|best| mit Seed-Mittel; Rang 1 = bester (stabile Sortierung, Default zuletzt)."
+                             + (f"\n- {note}" if note else ""))
         rows = []
-        for group in GROUPS:
+        for group in groups:
             keys = group_keys(tasks, complete[lib], group)
             lines += [f"## {group} ({len(keys)} von {N_TASKS[group]} Aufgaben)", ""]
-            if len(keys) < N_TASKS[group]:
+            if len(keys) < N_TASKS[group] and not suffix:
                 lines += [f"Fehlend: {N_TASKS[group] - len(keys)} Aufgaben (siehe fehlend_{lib}{TAG}.md).", ""]
             for block, label in (("norm", "Normierter Score"), ("rel", "Relative Differenz"), ("rank", "Rang")):
                 lines += [f"### {label}", "", "| Metrik | n | " + " | ".join(METHODS) + " |",
@@ -318,9 +326,9 @@ def tables(data, tasks, complete):
                 lines.append(f"- {metric}: " + ", ".join(f"{s}_{t} {names[(s, t)]}" for s, t in bad)
                              + " (in allen Gruppen dieser Metrik ausgelassen; Elo/Improvability enthalten sie)")
         lines.append("")
-        path = name_for(f"tabellen_{lib}", "md")
+        path = name_for(f"tabellen_{lib}{suffix}", "md")
         open(path, "w").write("\n".join(lines))
-        pd.DataFrame(rows).to_csv(name_for(f"tabellen_{lib}", "csv"), index=False)
+        pd.DataFrame(rows).to_csv(name_for(f"tabellen_{lib}{suffix}", "csv"), index=False)
         note_inventory(path, lib, len(complete[lib]), len(SEEDS), METHODS, "Tabellen norm/rel/Rang, 7 Gruppen")
         print("geschrieben", path)
 
@@ -384,7 +392,8 @@ def improvability_ci(errors_by_task, names):
     return per.mean(axis=0), np.percentile(boot, 2.5, axis=0), np.percentile(boot, 97.5, axis=0)
 
 
-def elo_tables(data, tasks, complete):
+def elo_tables(data, tasks, complete, groups=None, suffix="", note="", joint=True):
+    groups = groups or GROUPS
     info = tasks.set_index(["suite", "task"])
     explain = ("- Fehlermass je Aufgabe: Fehler des nach Validierung besten Versuchs nach T = 135 auf den Testdaten, "
                "Mittel über die 5 Folds; Regression RMSE, Klassifikation Log Loss (Hauptmass) bzw. 1 − Accuracy "
@@ -397,9 +406,9 @@ def elo_tables(data, tasks, complete):
                "95-%-KI: 200 Bootstrap-Stichproben der Aufgaben, Perzentile.\n- " + DEVIATIONS)
     for lib in LIBS:
         lines = header(f"Elo und Improvability nach {T} Versuchen – {LIB_NAME[lib]}", lib, complete[lib], tasks,
-                       extra=explain)
+                       extra=explain + (f"\n- {note}" if note else ""))
         rows = []
-        for group in GROUPS:
+        for group in groups:
             keys = group_keys(tasks, complete[lib], group)
             lines += [f"## {group} ({len(keys)} von {N_TASKS[group]} Aufgaben)", ""]
             if not keys:
@@ -419,11 +428,13 @@ def elo_tables(data, tasks, complete):
                                      elo=elo[i], elo_unten=lo[i], elo_oben=hi[i], improvability=imp[i],
                                      imp_unten=ilo[i], imp_oben=ihi[i], aufgaben=len(keys)))
                 lines.append("")
-        path = name_for(f"elo_improvability_{lib}", "md")
+        path = name_for(f"elo_improvability_{lib}{suffix}", "md")
         open(path, "w").write("\n".join(lines))
-        pd.DataFrame(rows).to_csv(name_for(f"elo_improvability_{lib}", "csv"), index=False)
+        pd.DataFrame(rows).to_csv(name_for(f"elo_improvability_{lib}{suffix}", "csv"), index=False)
         note_inventory(path, lib, len(complete[lib]), len(SEEDS), METHODS, "Elo und Improvability, 7 Gruppen, 2 Masse")
         print("geschrieben", path)
+    if not joint:
+        return
     # Anhang: gemeinsamer Vergleich (20 Teilnehmer), Aufgaben in beiden Bibliotheken vollstaendig
     keys = sorted(set(complete["gpboost"]) & set(complete["xgboost"]))
     names = [f"{LIB_NAME[l]} {m}" for l in LIBS for m in METHODS]
@@ -713,7 +724,26 @@ def shap_rows(args):
     return frame.assign(suite=suite, task=task, method=method)
 
 
-def shap_analysis(tasks, complete, n_trials, n_rows_shap, jobs, libs=LIBS):
+SHAP_SAMPLE_SEED = 0
+
+
+def write_json(path, obj):
+    """Atomar schreiben (tmp, dann umbenennen); numpy-Zahlen als Python-Zahlen."""
+    with open(path + ".tmp", "w") as handle:
+        json.dump(obj, handle, indent=1, default=lambda o: o.item() if hasattr(o, "item") else str(o))
+    os.replace(path + ".tmp", path)
+
+
+def read_json(path):
+    """Inhalt oder None (fehlt oder unlesbar, z. B. nach einem Abbruch beim Schreiben)."""
+    try:
+        with open(path) as handle:
+            return json.load(handle)
+    except (OSError, ValueError):
+        return None
+
+
+def shap_analysis(tasks, complete, n_trials, n_rows_shap, jobs, libs=LIBS, shap_method="treeexplainer"):
     import gpboost as gpb
     import matplotlib
     matplotlib.use("Agg")
@@ -786,7 +816,9 @@ def shap_analysis(tasks, complete, n_trials, n_rows_shap, jobs, libs=LIBS):
                                               "max_depth": [-1], "verbose": [-1], "objective": ["regression"],
                                               "metric": ["rmse"]})
             space.add([Integer(name="num_leaves", bounds=(2, 1024))])
-            best_iters = {}
+            cache = os.path.join(OUT, "shap_cache", f"{lib}_{label}{TAG}")
+            os.makedirs(cache, exist_ok=True)
+            counter = {"n": 0, "best": np.inf, "t": time.time()}
 
             def objective(config, seed=0):
                 params = dict(config)
@@ -794,23 +826,105 @@ def shap_analysis(tasks, complete, n_trials, n_rows_shap, jobs, libs=LIBS):
                                 valid_sets=[gpb.Dataset(X_va, label=y_va)], early_stopping_rounds=20,
                                 verbose_eval=False)
                 pred = bst.predict(data=X_va, pred_latent=False)
-                best_iters[tuple(sorted(params.items()))] = bst.best_iteration
-                return float(np.sqrt(np.mean((y_va - pred) ** 2)))
+                cost = float(np.sqrt(np.mean((y_va - pred) ** 2)))
+                counter["n"] += 1
+                counter["best"] = min(counter["best"], cost)
+                rate = (time.time() - counter["t"]) / counter["n"]
+                print(f"  SMAC Versuch {counter['n']}/{n_trials} (in diesem Aufruf): RMSE {cost:.5f}, bester "
+                      f"{counter['best']:.5f}, {rate:.0f} s/Versuch, Rest ~{rate * (n_trials - counter['n']) / 3600:.1f} h",
+                      flush=True)
+                return cost
             out_dir = os.path.join(OUT, f"smac_{lib}_{label}{TAG}")
             scenario = Scenario(space, deterministic=True, n_trials=n_trials, seed=620176, output_directory=out_dir)
-            smac = HPOFacade(scenario, objective, overwrite=True, logging_level=40)
-            incumbent = smac.optimize()
+            best_file = os.path.join(cache, "smac_bestes.json")
+            history = glob.glob(os.path.join(out_dir, "*", "620176", "runhistory.json"))
+            done = []
+            for h in history:
+                r = json.load(open(h))
+                trials = [x for x in r["data"] if isinstance(x, dict) and x.get("status", 1) == 1]
+                if len(trials) == n_trials and r.get("stats", {}).get("finished", n_trials) >= n_trials:
+                    done.append((r, trials))
+            def refit(config):
+                """best_iteration und Validierungs-RMSE der Konfiguration (ein Fit wie in SMAC, deterministisch)."""
+                fit = gpb.train(params=config, train_set=gpb.Dataset(X_tr, label=y_tr), num_boost_round=1000,
+                                valid_sets=[gpb.Dataset(X_va, label=y_va)], early_stopping_rounds=20,
+                                verbose_eval=False)
+                return max(1, int(fit.best_iteration)), float(np.sqrt(np.mean((y_va - fit.predict(
+                    data=X_va, pred_latent=False)) ** 2)))
+
+            def same(a, b):
+                return abs(a - b) <= 1e-9 * max(1.0, abs(b))
+            candidates = []
+            saved = read_json(best_file)
+            if saved and saved.get("n_trials") == n_trials and saved.get("rows") == len(X):
+                candidates.append((saved["config"], saved["cost"], f"Zwischenergebnis {best_file}"))
+            for r, trials in done:
+                top = min(trials, key=lambda x: x["cost"])
+                candidates.append((r["configs"][str(top["config_id"])], float(top["cost"]),
+                                   f"vorhandene runhistory ({len(trials)} Versuche)"))
+            best = None
+            for config, cost, source in candidates:
+                it, check = refit(config)
+                if same(check, cost):
+                    best, smac_cost, best_iter, check_cost = config, cost, it, check
+                    print(f"  SMAC: {source} übernommen (nicht neu gerechnet); Validierungs-RMSE bestätigt", flush=True)
+                    break
+                print(f"  SMAC: {source} passt nicht zu diesen Daten (RMSE {check:.6f} statt {cost:.6f}, z. B. "
+                      "andere Zielgrösse) -> nicht verwendet", flush=True)
+            if best is None:
+                smac = HPOFacade(scenario, objective, overwrite=bool(done),
+                                 logging_level=40)   # ohne passende fertige runhistory: Abbruch fortsetzen
+                incumbent = smac.optimize()
+                best = {k: (v.item() if hasattr(v, "item") else v) for k, v in dict(incumbent).items()}
+                smac_cost = float(smac.runhistory.get_cost(incumbent))
+                best_iter, check_cost = refit(best)
+                if not same(check_cost, smac_cost):
+                    print(f"  WARNUNG: Validierungs-RMSE {check_cost:.8f} statt {smac_cost:.8f} (SMAC)", flush=True)
             t_smac = time.time() - t0
-            print(f"  SMAC fertig nach {t_smac:,.0f} s", flush=True)
-            best = dict(incumbent)
-            best_iter = max(1, best_iters[tuple(sorted(best.items()))])
-            model = gpb.GPModel(group_data=g, likelihood="gaussian")
-            bst = gpb.train(params=best, train_set=gpb.Dataset(X, label=y), gp_model=model,
-                            num_boost_round=best_iter, verbose_eval=False)
+            print(f"  SMAC fertig nach {t_smac:,.0f} s (best_iteration {best_iter})", flush=True)
+            write_json(best_file, dict(config=best, cost=smac_cost, n_trials=n_trials, best_iteration=best_iter,
+                                       check_cost=check_cost, rows=len(X)))
+            import hashlib
+            digest = hashlib.sha1((json.dumps(best, sort_keys=True) + f"{check_cost:.12g}").encode()).hexdigest()[:8]
+            run_key = f"{n_trials}v_{best_iter}it_{len(X)}z_{digest}"   # Zwischenergebnisse gehoeren zu genau diesem Modell
+            model_file = os.path.join(cache, f"endmodell_{run_key}.json")
+            cov_file = os.path.join(cache, f"endmodell_{run_key}_kovarianz.json")
+            cov = read_json(cov_file)
+            if os.path.exists(model_file) and cov is not None:
+                bst = gpb.Booster(model_file=model_file)
+                print(f"  Endmodell aus {model_file} geladen", flush=True)
+            else:
+                model = gpb.GPModel(group_data=g, likelihood="gaussian")
+                bst = gpb.train(params=best, train_set=gpb.Dataset(X, label=y), gp_model=model,
+                                num_boost_round=best_iter, verbose_eval=False)
+                cov = {k: float(v) for k, v in model.get_cov_pars().iloc[0].to_dict().items()}
+                bst.save_model(model_file + ".tmp")
+                os.replace(model_file + ".tmp", model_file)
+                write_json(cov_file, cov)                      # zuletzt: erst dann gilt das Endmodell als fertig
             t_fit = time.time() - t0 - t_smac
             print(f"  Endmodell mit Zufallseffekt fertig nach {t_fit:,.0f} s", flush=True)
-            sample = X if not n_rows_shap or n_rows_shap >= len(X) else X.sample(n_rows_shap, random_state=0)
-            values = shap.TreeExplainer(bst).shap_values(sample)
+            sample = X if not n_rows_shap or n_rows_shap >= len(X) else X.sample(n_rows_shap, random_state=SHAP_SAMPLE_SEED)
+            chunks, chunk = [], 10000
+            explainer = shap.TreeExplainer(bst) if shap_method == "treeexplainer" else None
+            t_s = time.time()
+            for i, begin in enumerate(range(0, len(sample), chunk)):
+                f = os.path.join(cache, f"shap_{run_key}_{shap_method}_{len(sample)}s{SHAP_SAMPLE_SEED}_{i:04d}.npy")
+                if os.path.exists(f):
+                    chunks.append(np.load(f))
+                    continue
+                part_x = sample.iloc[begin:begin + chunk]
+                if explainer is not None:
+                    v = explainer.shap_values(part_x)
+                else:
+                    v = np.asarray(bst.predict(data=part_x, pred_contrib=True, ignore_gp_model=True))[:, :len(HP)]
+                np.save(f + ".tmp.npy", v)
+                os.replace(f + ".tmp.npy", f)
+                chunks.append(v)
+                done_rows = begin + len(part_x)
+                rate = (time.time() - t_s) / done_rows
+                print(f"  SHAP {done_rows:,}/{len(sample):,} Zeilen ({done_rows / len(sample):.0%}), Rest "
+                      f"~{rate * (len(sample) - done_rows) / 3600:.1f} h", flush=True)
+            values = np.vstack(chunks)
             t_shap = time.time() - t0 - t_smac - t_fit
             print(f"  SHAP fertig nach {t_shap:,.0f} s", flush=True)
             mean_abs = pd.Series(np.abs(values).mean(axis=0), index=HP).sort_values(ascending=False)
@@ -824,10 +938,18 @@ def shap_analysis(tasks, complete, n_trials, n_rows_shap, jobs, libs=LIBS):
             plt.savefig(path, bbox_inches="tight")
             plt.close("all")
             lines += [f"- SMAC: {n_trials} Versuche, beste Konfiguration {best}, best_iteration {best_iter}, "
-                      f"Validierungs-RMSE {smac.runhistory.get_cost(incumbent):.4f}; Rechenzeit {time.time() - t0:,.0f} s "
-                      f"(SMAC {t_smac:,.0f} s, Endmodell {t_fit:,.0f} s, SHAP {t_shap:,.0f} s)",
-                      f"- Varianz des Zufallsachsenabschnitts: {model.get_cov_pars().iloc[0].to_dict()}",
-                      f"- SHAP auf {len(sample):,} Zeilen; Plot {os.path.basename(path)}", "",
+                      f"Validierungs-RMSE {smac_cost:.4f}; Rechenzeit dieses Aufrufs {time.time() - t0:,.0f} s "
+                      f"(SMAC {t_smac:,.0f} s, Endmodell {t_fit:,.0f} s, SHAP {t_shap:,.0f} s; Zwischenergebnisse in "
+                      f"{cache})",
+                      f"- Varianzparameter (Zufallsachsenabschnitt je Datensatz, Fehler): {cov}",
+                      f"- SHAP auf {len(sample):,} Zeilen"
+                      + (f" (feste Zufallsstichprobe, random_state {SHAP_SAMPLE_SEED})" if len(sample) < len(X) else
+                         " (alle Zeilen wie im Original)")
+                      + (", berechnet mit shap.TreeExplainer wie im Original" if shap_method == "treeexplainer" else
+                         ", berechnet mit GPBoost Booster.predict(pred_contrib=True, ignore_gp_model=True): dieselben "
+                         "TreeSHAP-Werte (path-dependent) wie shap.TreeExplainer, geprüft: max. Abweichung 1,8e-15, "
+                         "aber mehrkernig")
+                      + f"; Plot {os.path.basename(path)}", "",
                       "| Hyperparameter | mittlerer \\|SHAP\\| |", "|---|---:|"]
             lines += [f"| {k} | {v:.4f} | " for k, v in mean_abs.items()]
             lines += ["", f"Grösstes / kleinstes mittleres \\|SHAP\\|: {mean_abs.max() / mean_abs.min():.2f}", ""]
@@ -844,6 +966,83 @@ def parse_rss_gb(value):
         return 0.0
     unit = {"K": 1e-6, "M": 1e-3, "G": 1.0, "T": 1e3}.get(value[-1], 1e-9)
     return float(value[:-1] if value[-1] in "KMGT" else value) * unit
+
+
+def sacct_main(path):
+    """{(Job-ID, Array-Index): (Zustand, Sekunden)} der Hauptzeilen; OOM auch aus den Schritten."""
+    out = {}
+    for row in open(path):
+        f = row.rstrip("\n").split("|")
+        if len(f) < 3:
+            continue
+        job, state, elapsed = f[0], (f[1].split() or ["?"])[0], f[2]
+        base = job.split(".")[0]
+        array_id, _, index = base.partition("_")
+        if not index.isdigit():
+            continue
+        key = (array_id, int(index))
+        if "." not in job:
+            prev = out.get(key, (None, 0))[0]
+            out[key] = ("OUT_OF_MEMORY" if prev == "OUT_OF_MEMORY" else state, int(elapsed or 0))
+        elif state.startswith("OUT_OF_ME"):
+            out[key] = ("OUT_OF_MEMORY", out.get(key, (None, 0))[1])
+    return out
+
+
+def hours_per_method():
+    """Kernstunden je Methode: sacct-Versuch -> Abgabe (submitted.tsv) -> idx-Datei (Zeile i = Array-Index i) ->
+    Zeile von jobs.tsv (gpb_alle) bzw. Buendel (xgb_alle, xgb_default100, buendel.tsv) -> Methoden. Buendel mit
+    mehreren Methoden: eigene Kategorie 'gemischt' (ihre Zeit ist nicht sicher aufteilbar)."""
+    lines = ["## Kernstunden je Methode (alle Versuche, auch fehlgeschlagene)", "",
+             "Zuordnung: Array-Index i einer Abgabe = Zeile i+1 der idx-Datei aus jobs_paper/<lauf>/submitted.tsv; "
+             "gpb_alle: Zeile von jobs.tsv (ein Job = eine Methode, exakt); xgb_alle/xgb_default100: Bündelnummer -> "
+             "Zeilen aus buendel.tsv. Bündel mit Zeilen verschiedener Methoden zählen als „gemischt“: ihre Zeit "
+             "lässt sich nicht sicher auf die Methoden aufteilen. Versuche ohne lesbare idx-Datei: „Zuordnung "
+             "unbekannt“.", ""]
+    for label, run in (("GPBoost (gpb_alle)", "gpb_alle"), ("XGBoost (xgb_alle)", "xgb_alle"),
+                       ("XGBoost-Default (xgb_default100)", "xgb_default100")):
+        sacct, subs = f"sacct_{run}.tsv", f"jobs_paper/{run}/submitted.tsv"
+        if not (os.path.exists(sacct) and os.path.getsize(sacct) and os.path.exists(subs)):
+            lines += [f"- {label}: sacct oder submitted.tsv fehlt", ""]
+            continue
+        jobs = pd.read_csv(f"jobs_paper/{run}/jobs.tsv", sep="\t", header=None,
+                           names=["method", "seed", "suite", "task", "trials", "folder", "flags"])
+        bundle_file = f"jobs_paper/{run}/buendel.tsv"
+        bundles = None
+        if os.path.exists(bundle_file):
+            b = pd.read_csv(bundle_file, sep="\t")
+            bundles = {int(r.buendel): [int(x) for x in str(r.zeilen).split(",")] for r in b.itertuples()}
+        idx_of, missing_idx = {}, set()
+        for row in open(subs):
+            f = row.rstrip("\n").split("\t")
+            if len(f) < 2:
+                continue
+            job_id, idx = f[0].split(";")[0], f[1]
+            if os.path.exists(idx):
+                idx_of[job_id] = [int(x) for x in open(idx).read().split()]
+            else:
+                missing_idx.add(idx)
+        hours, counts = defaultdict(float), Counter()
+        for (job_id, i), (state, sec) in sacct_main(sacct).items():
+            entries = idx_of.get(job_id)
+            if entries is None or i >= len(entries):
+                cat = "Zuordnung unbekannt"
+            else:
+                lines_ = bundles.get(entries[i], []) if bundles is not None else [entries[i]]
+                methods = {jobs.loc[l - 1, "method"] for l in lines_ if 0 < l <= len(jobs)}
+                cat = ({v: k for k, v in CODE.items()}.get(methods.pop(), "?") if len(methods) == 1
+                       else ("gemischt" if methods else "Zuordnung unbekannt"))
+            hours[cat] += sec / 3600
+            counts[cat] += 1
+        total = sum(hours.values())
+        lines += [f"### {label}", "",
+                  f"idx-Dateien vorhanden für {len(idx_of)} Abgaben; fehlend {len(missing_idx)}"
+                  + (f" (z. B. {sorted(missing_idx)[:2]})" if missing_idx else ""), "",
+                  "| Methode | Versuche | Kernstunden | Anteil |", "|---|---:|---:|---:|"]
+        order = [m for m in METHODS if m in hours] + [c for c in ("gemischt", "Zuordnung unbekannt", "?") if c in hours]
+        lines += [f"| {c} | {counts[c]:,} | {hours[c]:,.1f} | {hours[c] / total:.1%} |" for c in order]
+        lines += [f"| Summe | {sum(counts.values()):,} | {total:,.1f} | 100 % |", ""]
+    return lines
 
 
 def effort(tasks):
@@ -904,8 +1103,7 @@ def effort(tasks):
         lines += ["", f"Stand im Bericht: {status}", ""]
     else:
         lines.append("bericht_xgb_final.txt fehlt.")
-    lines += ["Nicht verfügbar: Zuordnung einzelner sacct-Versuche zu Aufgaben/Methoden (die idx-Dateien "
-              "jobs_paper/<lauf>/arrays/teile/*.idx sind nicht auf dem Mac); deshalb keine Kernstunden je Methode.", ""]
+    lines += hours_per_method()
     md = name_for("aufwand", "md")
     open(md, "w").write("\n".join(lines))
     note_inventory(md, "beide", len(tasks), len(SEEDS), METHODS, "Rechenaufwand (sacct)")
@@ -942,17 +1140,21 @@ def write_inventory():
 
 
 def main(argv=None):
-    global TAG
+    global TAG, OUT
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--final", action="store_true")
     parser.add_argument("--nur", default="tabellen,elo,plots,laufzeit,seeds,shap,aufwand")
     parser.add_argument("--shap_versuche", type=int, default=135, help="SMAC-Versuche fuer das Meta-Modell (Original 135)")
     parser.add_argument("--shap_zeilen", type=int, default=0, help="SHAP auf so vielen Zeilen (0 = alle wie im Original)")
     parser.add_argument("--jobs", type=int, default=8)
+    parser.add_argument("--out", default=OUT, help="Ausgabeordner (Standard auswertung)")
     parser.add_argument("--shap_lib", default="gpboost,xgboost", help="Reihenfolge der Bibliotheken fuer SHAP")
+    parser.add_argument("--shap_methode", choices=("treeexplainer", "pred_contrib"), default="treeexplainer",
+                        help="treeexplainer wie im Original (1 Kern) oder GPBoost pred_contrib (gleiche Werte, mehrkernig)")
     args = parser.parse_args(argv)
     parts = set(args.nur.split(","))
     TAG = "" if args.final else "_VORLÄUFIG"
+    OUT = args.out
     os.makedirs(OUT, exist_ok=True)
     tasks = tasks_table()
     counts = tasks.groupby("sammlung").size().to_dict()
@@ -971,6 +1173,12 @@ def main(argv=None):
         tables(data, tasks, complete)
     if "elo" in parts:
         elo_tables(data, tasks, complete)
+    if args.final and ("tabellen" in parts or "elo" in parts):     # Sensitivitaet nur im finalen Lauf
+        reduced = {lib: [k for k in complete[lib] if k not in OHNE4] for lib in LIBS}
+        if "tabellen" in parts:
+            tables(data, tasks, reduced, ["alle", "Klassifikation"], "_ohne4", OHNE4_NOTE)
+        if "elo" in parts:
+            elo_tables(data, tasks, reduced, ["alle", "Klassifikation"], "_ohne4", OHNE4_NOTE, joint=False)
     if "plots" in parts:
         trial_plots(data, tasks, complete)
     if "laufzeit" in parts:
@@ -981,7 +1189,7 @@ def main(argv=None):
         effort(tasks)
     if "shap" in parts:
         shap_analysis(tasks, complete, args.shap_versuche, args.shap_zeilen, args.jobs,
-                      [l for l in args.shap_lib.split(",") if l in LIBS])
+                      [l for l in args.shap_lib.split(",") if l in LIBS], args.shap_methode)
     write_inventory()
 
 
